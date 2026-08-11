@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">StockScout</string>
+    <string name="title_activity_main">StockScout</string>
+    <string name="package_name">com.stockscout.research</string>
+    <string name="custom_url_scheme">com.stockscout.research</string>
+</resources>

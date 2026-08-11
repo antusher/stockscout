@@ -1,7 +1,45 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
-import { FaPlay, FaChevronDown, FaCopy, FaCheck, FaExternalLinkAlt } from "react-icons/fa";
+import { useState, useMemo, useEffect, useRef, useCallback } from "react";
+import {
+  FaPlay,
+  FaChevronDown,
+  FaCopy,
+  FaCheck,
+  FaExternalLinkAlt,
+  FaCog,
+} from "react-icons/fa";
+import { App } from "@capacitor/app";
+import { StatusBar, Style } from "@capacitor/status-bar";
+import type { PluginListenerHandle } from "@capacitor/core";
+
+import SettingsSheet from "@/components/SettingsSheet";
+import {
+  isNative,
+  listBrowsers,
+  openUrl,
+  consumeSharedUrl,
+  onSharedUrl,
+  readClipboardText,
+  storageGet,
+  storageSet,
+  migrateLegacyStorage,
+  type BrowserApp,
+} from "@/lib/native";
+
+const PRESETS_KEY = "stockScoutPresets";
+const HISTORY_KEY = "stockScoutHistory";
+const SETTINGS_KEY = "stockScoutSettings";
+
+interface AppSettings {
+  browserPackage: string | null;
+  autoPaste: boolean;
+}
+
+const DEFAULT_SETTINGS: AppSettings = {
+  browserPackage: null,
+  autoPaste: true,
+};
 
 export default function Home() {
   const [url, setUrl] = useState("");
@@ -17,6 +55,21 @@ export default function Home() {
   // Accordion state
   const [contentTypesExpanded, setContentTypesExpanded] = useState(false);
   const [advancedFiltersExpanded, setAdvancedFiltersExpanded] = useState(false);
+
+  // Android integration
+  const [nativeApp, setNativeApp] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [browsers, setBrowsers] = useState<BrowserApp[]>([]);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [toast, setToast] = useState<{ message: string; error: boolean } | null>(null);
+
+  // Read inside native event listeners, which capture their first closure.
+  const settingsOpenRef = useRef(settingsOpen);
+  const autoPasteRef = useRef(DEFAULT_SETTINGS.autoPaste);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  settingsOpenRef.current = settingsOpen;
+  autoPasteRef.current = settings.autoPaste;
 
   // Content Types — toggle switches, all ON by default
   const [types, setTypes] = useState({
@@ -42,6 +95,12 @@ export default function Home() {
   const handleTypeChange = (type: keyof typeof types) => {
     setTypes((prev) => ({ ...prev, [type]: !prev[type] }));
   };
+
+  const showToast = useCallback((message: string, error = false) => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    setToast({ message, error });
+    toastTimer.current = setTimeout(() => setToast(null), 3500);
+  }, []);
 
   const contentTypeLabels: Record<string, string> = {
     photo: "Photos",
@@ -80,69 +139,72 @@ export default function Home() {
     return count;
   }, [gentech, editorial, excludeEnterprise, orientation, isolated, panoramic, colorFilter, videoDuration]);
 
-  const handleOpenInAdobeStock = () => {
+  const buildUrl = (baseUrl: string): string => {
+    const searchParams = new URLSearchParams();
+
+    if (keyword.trim()) searchParams.append("k", keyword.trim());
+
+    Object.entries(types).forEach(([key, enabled]) => {
+      if (enabled && contentTypeParams[key]) {
+        searchParams.append(contentTypeParams[key], "1");
+      }
+    });
+
+    if (gentech === "exclude") searchParams.append("filters[gentech]", "exclude");
+    else if (gentech === "only") searchParams.append("filters[gentech]", "only");
+
+    if (editorial) searchParams.append("filters[editorial]", "1");
+    if (excludeEnterprise) searchParams.append("filters[exclude_enterprise]", "1");
+    if (orientation) searchParams.append("filters[orientation]", orientation);
+    if (isolated) searchParams.append("filters[isolated:on]", "1");
+    if (panoramic) searchParams.append("filters[panoramic:on]", "1");
+    if (colorFilter.trim()) searchParams.append("filters[colors]", colorFilter.trim().replace("#", ""));
+    if (videoDuration) searchParams.append("filters[video_duration]", videoDuration);
+
+    searchParams.append("order", sort);
+    // Removed load_type='search' as it triggers bot detection filters for external links
+
+    const queryString = searchParams.toString();
+    // Decode brackets and colons for cleaner Adobe Stock-native URL format
+    const cleanQuery = queryString.replace(/%5B/g, "[").replace(/%5D/g, "]").replace(/%3A/g, ":");
+    return `${baseUrl}${baseUrl.includes("?") ? "&" : cleanQuery ? "?" : ""}${cleanQuery}`;
+  };
+
+  const handleOpenInAdobeStock = async () => {
     if (isSearching) return;
-    
-    if (!url) {
-      alert("Please enter a Competitor Profile URL first.");
+
+    const baseUrl = url.trim();
+
+    if (!baseUrl) {
+      showToast("Enter a competitor profile URL first.", true);
       return;
     }
 
+    if (!baseUrl.includes("stock.adobe.com")) {
+      showToast("That doesn't look like an Adobe Stock contributor URL.", true);
+      return;
+    }
+
+    setIsSearching(true);
+
     try {
-      setIsSearching(true);
-      const baseUrl = url.trim();
+      const finalUrl = buildUrl(baseUrl);
 
-      if (!baseUrl.includes("stock.adobe.com")) {
-        alert("Please enter a valid Adobe Stock Contributor URL.");
-        setIsSearching(false);
-        return;
-      }
-
-      const searchParams = new URLSearchParams();
-
-      if (keyword.trim()) searchParams.append("k", keyword.trim());
-
-      Object.entries(types).forEach(([key, enabled]) => {
-        if (enabled && contentTypeParams[key]) {
-          searchParams.append(contentTypeParams[key], "1");
-        }
-      });
-
-      if (gentech === "exclude") searchParams.append("filters[gentech]", "exclude");
-      else if (gentech === "only") searchParams.append("filters[gentech]", "only");
-
-      if (editorial) searchParams.append("filters[editorial]", "1");
-      if (excludeEnterprise) searchParams.append("filters[exclude_enterprise]", "1");
-      if (orientation) searchParams.append("filters[orientation]", orientation);
-      if (isolated) searchParams.append("filters[isolated:on]", "1");
-      if (panoramic) searchParams.append("filters[panoramic:on]", "1");
-      if (colorFilter.trim()) searchParams.append("filters[colors]", colorFilter.trim().replace("#", ""));
-      if (videoDuration) searchParams.append("filters[video_duration]", videoDuration);
-
-      searchParams.append("order", sort);
-      // Removed load_type='search' as it triggers bot detection filters for external links
-
-      const queryString = searchParams.toString();
-      // Decode brackets and colons for cleaner Adobe Stock-native URL format
-      const cleanQuery = queryString.replace(/%5B/g, '[').replace(/%5D/g, ']').replace(/%3A/g, ':');
-      const finalUrl = `${baseUrl}${baseUrl.includes("?") ? "&" : cleanQuery ? "?" : ""}${cleanQuery}`;
-
-      const newHistory = [baseUrl, ...recentSearches.filter(s => s !== baseUrl)].slice(0, 5);
+      const newHistory = [baseUrl, ...recentSearches.filter((s) => s !== baseUrl)].slice(0, 5);
       setRecentSearches(newHistory);
-      try {
-        localStorage.setItem("stockScoutHistory", JSON.stringify(newHistory));
-      } catch (e) {
-        // ignore
-      }
+      void storageSet(HISTORY_KEY, newHistory);
 
       setGeneratedUrl(finalUrl);
-      window.open(finalUrl, "_blank");
 
+      const result = await openUrl(finalUrl, settings.browserPackage);
+      if (result.fellBack) {
+        showToast("Your chosen browser isn't available — opened the default one.", true);
+      }
+    } catch {
+      showToast("Couldn't build a valid URL from that input.", true);
+    } finally {
       // Prevent spam clicks for 1.5 seconds
       setTimeout(() => setIsSearching(false), 1500);
-    } catch {
-      alert("Invalid URL structure.");
-      setIsSearching(false);
     }
   };
 
@@ -175,73 +237,155 @@ export default function Home() {
     setSort("nb_downloads");
   };
 
+  const applySharedUrl = useCallback(
+    (incoming: string) => {
+      const trimmed = incoming.trim();
+      if (!trimmed.includes("stock.adobe.com")) return;
+      setUrl(trimmed);
+      showToast("Contributor link received.");
+    },
+    [showToast],
+  );
+
+  const checkClipboard = useCallback(async () => {
+    const text = await readClipboardText();
+    if (!text || !text.includes("stock.adobe.com/contributor/")) return;
+    setUrl((current) => {
+      // Never clobber something the user is in the middle of typing.
+      if (current.trim()) return current;
+      setAutoPasted(true);
+      setTimeout(() => setAutoPasted(false), 3000);
+      return text.trim();
+    });
+  }, []);
+
+  /* ─── Startup: restore state, pick up a shared link, wire native events ─── */
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("stockScoutPresets");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.types) setTypes(prev => ({ ...prev, ...parsed.types }));
-        if (parsed.gentech !== undefined) setGentech(parsed.gentech);
-        if (parsed.editorial !== undefined) setEditorial(parsed.editorial);
-        if (parsed.excludeEnterprise !== undefined) setExcludeEnterprise(parsed.excludeEnterprise);
-        if (parsed.orientation !== undefined) setOrientation(parsed.orientation);
-        if (parsed.isolated !== undefined) setIsolated(parsed.isolated);
-        if (parsed.panoramic !== undefined) setPanoramic(parsed.panoramic);
-        if (parsed.colorFilter !== undefined) setColorFilter(parsed.colorFilter);
-        if (parsed.videoDuration !== undefined) setVideoDuration(parsed.videoDuration);
-        if (parsed.sort !== undefined) setSort(parsed.sort);
-      }
-    } catch (e) {
-      console.error("Failed to load presets", e);
-    }
+    let cancelled = false;
+    const handles: PluginListenerHandle[] = [];
 
-    try {
-      const savedHistory = localStorage.getItem("stockScoutHistory");
-      if (savedHistory) {
-        setRecentSearches(JSON.parse(savedHistory));
-      }
-    } catch (e) {
-      console.error("Failed to load history", e);
-    }
+    const boot = async () => {
+      const native = isNative();
+      if (cancelled) return;
+      setNativeApp(native);
 
-    const checkClipboard = async () => {
-      try {
-        const text = await navigator.clipboard.readText();
-        if (text && text.includes("stock.adobe.com/contributor/")) {
-          setUrl(text.trim());
-          setAutoPasted(true);
-          setTimeout(() => setAutoPasted(false), 3000);
-        }
-      } catch (e) {
-        // ignore clipboard errors
+      if (native) {
+        StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
+        StatusBar.setBackgroundColor({ color: "#07070a" }).catch(() => {});
+      }
+
+      await migrateLegacyStorage([PRESETS_KEY, HISTORY_KEY, SETTINGS_KEY]);
+
+      const savedSettings = await storageGet<AppSettings>(SETTINGS_KEY, DEFAULT_SETTINGS);
+      const merged = { ...DEFAULT_SETTINGS, ...savedSettings };
+      if (cancelled) return;
+      setSettings(merged);
+      autoPasteRef.current = merged.autoPaste;
+
+      const presets = await storageGet<Record<string, unknown> | null>(PRESETS_KEY, null);
+      if (presets && !cancelled) {
+        const p = presets as Record<string, never>;
+        if (p.types) setTypes((prev) => ({ ...prev, ...(p.types as object) }));
+        if (p.gentech !== undefined) setGentech(p.gentech);
+        if (p.editorial !== undefined) setEditorial(p.editorial);
+        if (p.excludeEnterprise !== undefined) setExcludeEnterprise(p.excludeEnterprise);
+        if (p.orientation !== undefined) setOrientation(p.orientation);
+        if (p.isolated !== undefined) setIsolated(p.isolated);
+        if (p.panoramic !== undefined) setPanoramic(p.panoramic);
+        if (p.colorFilter !== undefined) setColorFilter(p.colorFilter);
+        if (p.videoDuration !== undefined) setVideoDuration(p.videoDuration);
+        if (p.sort !== undefined) setSort(p.sort);
+      }
+
+      const history = await storageGet<string[]>(HISTORY_KEY, []);
+      if (!cancelled && Array.isArray(history)) setRecentSearches(history);
+
+      if (native) {
+        const found = await listBrowsers();
+        if (!cancelled) setBrowsers(found);
+
+        const handle = await onSharedUrl(applySharedUrl);
+        if (handle) handles.push(handle);
+
+        handles.push(
+          await App.addListener("resume", () => {
+            if (autoPasteRef.current) void checkClipboard();
+          }),
+        );
+
+        handles.push(
+          await App.addListener("backButton", () => {
+            if (settingsOpenRef.current) {
+              setSettingsOpen(false);
+              return;
+            }
+            App.exitApp();
+          }),
+        );
+      }
+
+      // A link shared into the app wins over whatever is on the clipboard.
+      const shared = await consumeSharedUrl();
+      if (cancelled) return;
+      if (shared) {
+        applySharedUrl(shared);
+      } else if (merged.autoPaste) {
+        // Small delay so the WebView has document focus before reading.
+        setTimeout(() => {
+          if (!cancelled) void checkClipboard();
+        }, 500);
       }
     };
-    // Small delay to ensure document focus
-    setTimeout(checkClipboard, 500);
-  }, []);
+
+    void boot();
+
+    return () => {
+      cancelled = true;
+      handles.forEach((h) => void h.remove());
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+    };
+  }, [applySharedUrl, checkClipboard]);
 
   const handleSavePresets = () => {
     const preset = {
       types, gentech, editorial, excludeEnterprise, orientation, isolated, panoramic, colorFilter, videoDuration, sort
     };
-    try {
-      localStorage.setItem("stockScoutPresets", JSON.stringify(preset));
-      setSavedPresetMsg(true);
-      setTimeout(() => setSavedPresetMsg(false), 2000);
-    } catch (e) {
-      console.error("Failed to save presets", e);
-    }
+    void storageSet(PRESETS_KEY, preset);
+    setSavedPresetMsg(true);
+    setTimeout(() => setSavedPresetMsg(false), 2000);
   };
+
+  const updateSettings = (patch: Partial<AppSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      void storageSet(SETTINGS_KEY, next);
+      return next;
+    });
+  };
+
+  const selectedBrowserLabel = useMemo(() => {
+    if (!settings.browserPackage) return null;
+    return browsers.find((b) => b.packageName === settings.browserPackage)?.label ?? null;
+  }, [browsers, settings.browserPackage]);
 
   return (
     <div className="container">
       {/* ─── Header ─── */}
       <header className="app-header">
-        <div className="logo-mark">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="./icon.png" alt="StockScout" width={28} height={28} style={{ borderRadius: '4px' }} />
+        <div className="app-header-left">
+          <div className="logo-mark">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="./icon.png" alt="StockScout" width={28} height={28} style={{ borderRadius: '4px' }} />
+          </div>
+          <span className="brand-name">STOCKSCOUT</span>
         </div>
-        <span className="brand-name">STOCKSCOUT</span>
+        <button
+          className="icon-button"
+          onClick={() => setSettingsOpen(true)}
+          aria-label="Settings"
+        >
+          <FaCog />
+        </button>
       </header>
 
       {/* ─── Section Label ─── */}
@@ -254,44 +398,31 @@ export default function Home() {
           <label className="field-label" style={{ display: 'flex', alignItems: 'center' }}>
             Competitor Profile URL
             {autoPasted && (
-              <span style={{ color: 'var(--accent-green)', marginLeft: '12px', fontSize: '0.65rem', display: 'flex', alignItems: 'center', gap: '4px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+              <span className="status-note">
                 <FaCheck size={10} /> Auto-pasted
               </span>
             )}
           </label>
           <input
-            type="text"
+            type="url"
+            inputMode="url"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             className="glass-input"
             placeholder="https://stock.adobe.com/contributor/..."
             value={url}
             onChange={(e) => setUrl(e.target.value)}
           />
           {recentSearches.length > 0 && (
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
+            <div className="chip-row">
               {recentSearches.map((searchUrl, idx) => {
                 const displayUrl = searchUrl.replace('https://stock.adobe.com/contributor/', '').split('?')[0] || "Contributor";
                 return (
                   <button
                     key={idx}
-                    style={{
-                      background: 'rgba(255,255,255,0.03)',
-                      border: '1px solid var(--border-subtle)',
-                      borderRadius: '4px',
-                      color: 'var(--text-tertiary)',
-                      fontSize: '0.65rem',
-                      padding: '4px 8px',
-                      cursor: 'pointer',
-                      transition: 'all 0.2s',
-                    }}
+                    className="chip"
                     onClick={() => setUrl(searchUrl)}
-                    onMouseOver={(e) => {
-                      e.currentTarget.style.color = 'var(--text-primary)';
-                      e.currentTarget.style.borderColor = 'var(--border-default)';
-                    }}
-                    onMouseOut={(e) => {
-                      e.currentTarget.style.color = 'var(--text-tertiary)';
-                      e.currentTarget.style.borderColor = 'var(--border-subtle)';
-                    }}
                     title={searchUrl}
                   >
                     {displayUrl.length > 25 ? displayUrl.substring(0, 25) + '...' : displayUrl}
@@ -324,19 +455,21 @@ export default function Home() {
             </div>
           </div>
           <div className={`accordion-body ${contentTypesExpanded ? "open" : ""}`}>
-            {Object.keys(types).map((type) => (
-              <label key={type} className="toggle-item">
-                <div className="toggle-switch">
-                  <input
-                    type="checkbox"
-                    checked={types[type as keyof typeof types]}
-                    onChange={() => handleTypeChange(type as keyof typeof types)}
-                  />
-                  <span className="toggle-slider"></span>
-                </div>
-                {contentTypeLabels[type] || type}
-              </label>
-            ))}
+            <div className="accordion-body-inner">
+              {Object.keys(types).map((type) => (
+                <label key={type} className="toggle-item">
+                  <div className="toggle-switch">
+                    <input
+                      type="checkbox"
+                      checked={types[type as keyof typeof types]}
+                      onChange={() => handleTypeChange(type as keyof typeof types)}
+                    />
+                    <span className="toggle-slider"></span>
+                  </div>
+                  {contentTypeLabels[type] || type}
+                </label>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -348,139 +481,119 @@ export default function Home() {
               ADVANCED FILTERS
               {activeFilterCount > 0 && <span className="accordion-count">{activeFilterCount}</span>}
             </div>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <div className="accordion-header-actions">
               {activeFilterCount > 0 && (
                 <button
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: 'var(--text-tertiary)',
-                    fontSize: '0.65rem',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.5px',
-                    cursor: 'pointer',
-                    padding: '4px 8px',
-                    transition: 'color 0.2s'
-                  }}
+                  className="ghost-button"
                   onClick={(e) => {
                     e.stopPropagation();
                     handleResetFilters();
                   }}
-                  onMouseOver={(e) => (e.currentTarget.style.color = 'var(--text-primary)')}
-                  onMouseOut={(e) => (e.currentTarget.style.color = 'var(--text-tertiary)')}
                 >
                   Reset All
                 </button>
               )}
               <button
-                style={{
-                  background: savedPresetMsg ? 'rgba(52, 211, 153, 0.1)' : 'rgba(238, 194, 105, 0.05)',
-                  border: `1px solid ${savedPresetMsg ? 'rgba(52, 211, 153, 0.3)' : 'var(--border-subtle)'}`,
-                  borderRadius: '4px',
-                  color: savedPresetMsg ? 'var(--accent-green)' : 'var(--gold-300)',
-                  fontSize: '0.65rem',
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.5px',
-                  cursor: 'pointer',
-                  padding: '4px 8px',
-                  transition: 'all 0.2s'
-                }}
+                className={`ghost-button ${savedPresetMsg ? "saved" : "gold"}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   handleSavePresets();
                 }}
-                onMouseOver={(e) => !savedPresetMsg && (e.currentTarget.style.borderColor = 'var(--border-default)')}
-                onMouseOut={(e) => !savedPresetMsg && (e.currentTarget.style.borderColor = 'var(--border-subtle)')}
               >
                 {savedPresetMsg ? "Saved!" : "Save Defaults"}
               </button>
             </div>
           </div>
           <div className={`accordion-body ${advancedFiltersExpanded ? "open" : ""}`}>
-            {/* Generative AI */}
-            <div>
-              <label className="field-label">Generative AI</label>
-              <div className="select-wrapper">
-                <select className="glass-input" value={gentech} onChange={(e) => setGentech(e.target.value)}>
-                  <option value="">Any</option>
-                  <option value="exclude">Exclude AI</option>
-                  <option value="only">Only AI</option>
-                </select>
-                <FaChevronDown className="select-arrow-icon" />
+            <div className="accordion-body-inner">
+              {/* Generative AI */}
+              <div>
+                <label className="field-label">Generative AI</label>
+                <div className="select-wrapper">
+                  <select className="glass-input" value={gentech} onChange={(e) => setGentech(e.target.value)}>
+                    <option value="">Any</option>
+                    <option value="exclude">Exclude AI</option>
+                    <option value="only">Only AI</option>
+                  </select>
+                  <FaChevronDown className="select-arrow-icon" />
+                </div>
               </div>
-            </div>
 
-            {/* Toggles */}
-            <div className="filter-divider" />
-            <label className="toggle-item">
-              <div className="toggle-switch">
-                <input type="checkbox" checked={editorial} onChange={() => setEditorial(!editorial)} />
-                <span className="toggle-slider"></span>
-              </div>
-              Show Editorial Content
-            </label>
-            <label className="toggle-item">
-              <div className="toggle-switch">
-                <input type="checkbox" checked={excludeEnterprise} onChange={() => setExcludeEnterprise(!excludeEnterprise)} />
-                <span className="toggle-slider"></span>
-              </div>
-              Exclude Enterprise-only Content
-            </label>
+              {/* Toggles */}
+              <div className="filter-divider" />
+              <label className="toggle-item">
+                <div className="toggle-switch">
+                  <input type="checkbox" checked={editorial} onChange={() => setEditorial(!editorial)} />
+                  <span className="toggle-slider"></span>
+                </div>
+                Show Editorial Content
+              </label>
+              <label className="toggle-item">
+                <div className="toggle-switch">
+                  <input type="checkbox" checked={excludeEnterprise} onChange={() => setExcludeEnterprise(!excludeEnterprise)} />
+                  <span className="toggle-slider"></span>
+                </div>
+                Exclude Enterprise-only Content
+              </label>
 
-            {/* Orientation */}
-            <div className="filter-divider" />
-            <div>
-              <label className="field-label">Orientation</label>
-              <div className="select-wrapper">
-                <select className="glass-input" value={orientation} onChange={(e) => setOrientation(e.target.value)}>
-                  <option value="">Any</option>
-                  <option value="horizontal">Horizontal</option>
-                  <option value="vertical">Vertical</option>
-                  <option value="square">Square</option>
-                </select>
-                <FaChevronDown className="select-arrow-icon" />
+              {/* Orientation */}
+              <div className="filter-divider" />
+              <div>
+                <label className="field-label">Orientation</label>
+                <div className="select-wrapper">
+                  <select className="glass-input" value={orientation} onChange={(e) => setOrientation(e.target.value)}>
+                    <option value="">Any</option>
+                    <option value="horizontal">Horizontal</option>
+                    <option value="vertical">Vertical</option>
+                    <option value="square">Square</option>
+                  </select>
+                  <FaChevronDown className="select-arrow-icon" />
+                </div>
               </div>
-            </div>
 
-            <label className="toggle-item">
-              <div className="toggle-switch">
-                <input type="checkbox" checked={isolated} onChange={() => setIsolated(!isolated)} />
-                <span className="toggle-slider"></span>
+              <label className="toggle-item">
+                <div className="toggle-switch">
+                  <input type="checkbox" checked={isolated} onChange={() => setIsolated(!isolated)} />
+                  <span className="toggle-slider"></span>
+                </div>
+                Isolated Assets
+              </label>
+              <label className="toggle-item">
+                <div className="toggle-switch">
+                  <input type="checkbox" checked={panoramic} onChange={() => setPanoramic(!panoramic)} />
+                  <span className="toggle-slider"></span>
+                </div>
+                Panoramic
+              </label>
+
+              {/* Color Filter */}
+              <div className="filter-divider" />
+              <div>
+                <label className="field-label">Color Filter</label>
+                <input
+                  type="text"
+                  className="glass-input mono"
+                  placeholder="e.g., FF0000"
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={colorFilter}
+                  onChange={(e) => setColorFilter(e.target.value)}
+                />
               </div>
-              Isolated Assets
-            </label>
-            <label className="toggle-item">
-              <div className="toggle-switch">
-                <input type="checkbox" checked={panoramic} onChange={() => setPanoramic(!panoramic)} />
-                <span className="toggle-slider"></span>
-              </div>
-              Panoramic
-            </label>
 
-            {/* Color Filter */}
-            <div className="filter-divider" />
-            <div>
-              <label className="field-label">Color Filter</label>
-              <input
-                type="text"
-                className="glass-input mono"
-                placeholder="e.g., FF0000"
-                value={colorFilter}
-                onChange={(e) => setColorFilter(e.target.value)}
-              />
-            </div>
-
-            {/* Video Duration */}
-            <div>
-              <label className="field-label">Video Duration</label>
-              <div className="select-wrapper">
-                <select className="glass-input" value={videoDuration} onChange={(e) => setVideoDuration(e.target.value)}>
-                  <option value="">None</option>
-                  <option value="10">Up to 10 seconds</option>
-                  <option value="30-">Over 30 seconds</option>
-                  <option value="all">Any duration</option>
-                </select>
-                <FaChevronDown className="select-arrow-icon" />
+              {/* Video Duration */}
+              <div>
+                <label className="field-label">Video Duration</label>
+                <div className="select-wrapper">
+                  <select className="glass-input" value={videoDuration} onChange={(e) => setVideoDuration(e.target.value)}>
+                    <option value="">None</option>
+                    <option value="10">Up to 10 seconds</option>
+                    <option value="30-">Over 30 seconds</option>
+                    <option value="all">Any duration</option>
+                  </select>
+                  <FaChevronDown className="select-arrow-icon" />
+                </div>
               </div>
             </div>
           </div>
@@ -492,7 +605,6 @@ export default function Home() {
           <div className="select-wrapper">
             <select
               className="glass-input"
-              style={{ appearance: "none", paddingRight: "40px", cursor: "pointer" }}
               value={sort}
               onChange={(e) => setSort(e.target.value)}
             >
@@ -507,15 +619,21 @@ export default function Home() {
         </div>
 
         {/* ─── Submit Button ─── */}
-        <button 
-          className="primary-button" 
-          onClick={handleOpenInAdobeStock}
-          disabled={isSearching}
-          style={{ opacity: isSearching ? 0.7 : 1, cursor: isSearching ? 'not-allowed' : 'pointer' }}
-        >
-          {isSearching ? "OPENING..." : "OPEN IN ADOBE STOCK"}
-          {!isSearching && <FaExternalLinkAlt style={{ fontSize: "0.7rem" }} />}
-        </button>
+        <div className="cta-dock">
+          <button
+            className="primary-button"
+            onClick={handleOpenInAdobeStock}
+            disabled={isSearching}
+          >
+            {isSearching ? "OPENING..." : "OPEN IN ADOBE STOCK"}
+            {!isSearching && <FaExternalLinkAlt style={{ fontSize: "0.7rem" }} />}
+          </button>
+          {nativeApp && selectedBrowserLabel && (
+            <p className="sheet-hint muted" style={{ textAlign: "center", marginTop: 8 }}>
+              Opens in {selectedBrowserLabel}
+            </p>
+          )}
+        </div>
 
         {/* ─── Generated URL ─── */}
         {generatedUrl && (
@@ -532,6 +650,7 @@ export default function Home() {
                 onClick={handleCopyUrl}
                 className={`copy-btn ${copied ? "copied" : ""}`}
                 title="Copy URL"
+                aria-label="Copy URL"
               >
                 {copied ? <FaCheck /> : <FaCopy />}
               </button>
@@ -539,6 +658,23 @@ export default function Home() {
           </div>
         )}
       </div>
+
+      <SettingsSheet
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        isNativeApp={nativeApp}
+        browsers={browsers}
+        selectedPackage={settings.browserPackage}
+        onSelectBrowser={(packageName) => updateSettings({ browserPackage: packageName })}
+        autoPaste={settings.autoPaste}
+        onAutoPasteChange={(enabled) => updateSettings({ autoPaste: enabled })}
+      />
+
+      {toast && (
+        <div className={`toast ${toast.error ? "error" : ""}`} role="status">
+          {toast.message}
+        </div>
+      )}
     </div>
   );
 }

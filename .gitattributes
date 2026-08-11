@@ -1,0 +1,19 @@
+# Normalise text files to LF in the repository regardless of the checkout OS.
+* text=auto
+
+# gradlew runs as a shell script on the Linux CI runner — CRLF would make it
+# fail with "bad interpreter". Keep it LF no matter what the local git config
+# does with line endings.
+android/gradlew text eol=lf
+*.sh text eol=lf
+
+# Windows batch files need CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Never touch binaries.
+*.png binary
+*.jar binary
+*.jks binary
+*.keystore binary
+*.woff2 binary

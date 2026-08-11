@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+/* Fonts are self-hosted via next/font in layout.tsx — no runtime network fetch. */
 
 /* ─── Design Tokens ─── */
 :root {
@@ -29,6 +29,7 @@
 
   --accent-purple: rgba(94, 53, 177, 0.08);
   --accent-green: #34d399;
+  --accent-red: #f87171;
 
   --radius-sm: 6px;
   --radius-md: 10px;
@@ -38,8 +39,16 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
-  --font-display: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+  --font-display: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: var(--font-jetbrains), 'Fira Code', monospace;
+
+  /* Minimum comfortable touch target (Android accessibility guidance: 48dp). */
+  --tap-target: 48px;
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
 }
 
 /* ─── Reset ─── */
@@ -61,6 +70,9 @@ body {
   min-height: 100vh;
   overflow-x: hidden;
   position: relative;
+  /* Kill the blue flash on tap and the WebView's pull-to-refresh / rubber band. */
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
 }
 
 /* Ambient glow layers */
@@ -118,16 +130,30 @@ input:focus, button:focus, select:focus, textarea:focus {
   outline: none;
 }
 
+button {
+  -webkit-touch-callout: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+
 /* ─── Layout ─── */
 .container {
   position: relative;
   z-index: 1;
   max-width: 480px;
   margin: 0 auto;
-  padding: 28px 24px;
+  padding: calc(20px + var(--safe-top)) calc(16px + var(--safe-right))
+           calc(20px + var(--safe-bottom)) calc(16px + var(--safe-left));
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+@media (min-width: 520px) {
+  .container {
+    padding: calc(28px + var(--safe-top)) calc(24px + var(--safe-right))
+             calc(28px + var(--safe-bottom)) calc(24px + var(--safe-left));
+  }
 }
 
 /* ─── Header ─── */
@@ -137,6 +163,12 @@ input:focus, button:focus, select:focus, textarea:focus {
   align-items: center;
   padding-bottom: 16px;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.app-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .logo-mark {
@@ -190,10 +222,16 @@ input:focus, button:focus, select:focus, textarea:focus {
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
-  padding: 24px;
+  padding: 18px;
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+@media (min-width: 520px) {
+  .main-panel {
+    padding: 24px;
+  }
 }
 
 /* ─── Field Label ─── */
@@ -211,9 +249,11 @@ input:focus, button:focus, select:focus, textarea:focus {
   background: var(--bg-input);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
-  padding: 11px 14px;
+  padding: 13px 14px;
   width: 100%;
-  font-size: 0.8rem;
+  /* 16px minimum: anything smaller makes Android offer to zoom on focus. */
+  font-size: 1rem;
+  min-height: var(--tap-target);
   color: var(--text-primary);
   transition: all 0.25s var(--ease-out);
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.3);
@@ -221,11 +261,6 @@ input:focus, button:focus, select:focus, textarea:focus {
 
 .glass-input::placeholder {
   color: var(--text-tertiary);
-}
-
-.glass-input:hover {
-  background: var(--bg-input-hover);
-  border-color: var(--border-strong);
 }
 
 .glass-input:focus {
@@ -239,12 +274,22 @@ input:focus, button:focus, select:focus, textarea:focus {
   color: var(--text-primary);
 }
 
-.generated-url {
+select.glass-input {
+  appearance: none;
+  -webkit-appearance: none;
   padding-right: 40px;
+  cursor: pointer;
+}
+
+.generated-url {
+  padding-right: 48px;
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   color: var(--text-tertiary);
   cursor: text;
+  /* The one place where selecting text is the point. */
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* ─── Select Arrow ─── */
@@ -263,10 +308,6 @@ input:focus, button:focus, select:focus, textarea:focus {
   transition: color 0.2s;
 }
 
-.select-wrapper:hover .select-arrow-icon {
-  color: var(--text-secondary);
-}
-
 /* ─── Accordion ─── */
 .accordion {
   border-radius: var(--radius-md);
@@ -281,18 +322,22 @@ input:focus, button:focus, select:focus, textarea:focus {
 
 .accordion-header {
   background: var(--bg-surface);
-  padding: 13px 16px;
+  /* Slim vertical padding so the 44px action buttons don't inflate the row. */
+  padding: 8px 14px;
+  min-height: var(--tap-target);
   cursor: pointer;
   transition: background 0.2s var(--ease-out);
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   user-select: none;
   border: none;
   border-radius: 0;
+  touch-action: manipulation;
 }
 
-.accordion-header:hover {
+.accordion-header:active {
   background: var(--bg-surface-hover);
 }
 
@@ -306,10 +351,17 @@ input:focus, button:focus, select:focus, textarea:focus {
   color: var(--text-primary);
 }
 
+.accordion-header-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
 .accordion-arrow {
   font-size: 0.55rem;
   color: var(--text-tertiary);
   transition: transform 0.3s var(--ease-spring);
+  flex-shrink: 0;
 }
 
 .accordion-arrow.open {
@@ -331,12 +383,20 @@ input:focus, button:focus, select:focus, textarea:focus {
   max-height: 0;
   overflow: hidden;
   transition: max-height 0.35s var(--ease-out), padding 0.35s var(--ease-out);
-  padding: 0 16px;
+  padding: 0 14px;
 }
 
+.accordion-body-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Cap comfortably above the tallest panel (advanced filters measures ~600px
+   with 48dp touch targets) so nothing is ever clipped. */
 .accordion-body.open {
-  max-height: 600px;
-  padding: 16px;
+  max-height: 1200px;
+  padding: 14px;
 }
 
 /* ─── Toggle Switch ─── */
@@ -344,23 +404,25 @@ input:focus, button:focus, select:focus, textarea:focus {
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: 0.78rem;
+  font-size: 0.85rem;
   cursor: pointer;
   user-select: none;
   color: var(--text-secondary);
-  padding: 4px 0;
+  padding: 6px 0;
+  min-height: var(--tap-target);
   transition: color 0.2s;
+  touch-action: manipulation;
 }
 
-.toggle-item:hover {
+.toggle-item:active {
   color: var(--text-primary);
 }
 
 .toggle-switch {
   position: relative;
   display: inline-block;
-  width: 38px;
-  height: 20px;
+  width: 44px;
+  height: 24px;
   flex-shrink: 0;
 }
 
@@ -386,8 +448,8 @@ input:focus, button:focus, select:focus, textarea:focus {
 .toggle-slider:before {
   position: absolute;
   content: "";
-  height: 14px;
-  width: 14px;
+  height: 18px;
+  width: 18px;
   left: 2px;
   bottom: 2px;
   background: linear-gradient(135deg, var(--gold-200) 0%, var(--gold-400) 100%);
@@ -402,29 +464,18 @@ input:focus, button:focus, select:focus, textarea:focus {
 }
 
 .toggle-switch input:checked + .toggle-slider:before {
-  transform: translateX(18px);
+  transform: translateX(20px);
 }
 
-.toggle-item:hover .toggle-slider:before {
-  transform: scale(1.08);
-}
-
-.toggle-switch input:checked + .toggle-slider:before {
-  transform: translateX(18px);
-}
-
-.toggle-item:hover .toggle-switch input:checked + .toggle-slider:before {
-  transform: translateX(18px) scale(1.08);
-}
-
-/* ─── Primary Button ─── */
+/* ─── Buttons ─── */
 .primary-button {
   background: linear-gradient(135deg, var(--gold-300) 0%, var(--gold-400) 100%);
   color: var(--text-inverse);
   font-weight: 600;
   border: none;
   border-radius: var(--radius-sm);
-  padding: 13px 24px;
+  padding: 16px 24px;
+  min-height: var(--tap-target);
   cursor: pointer;
   transition: all 0.25s var(--ease-out);
   display: flex;
@@ -432,7 +483,7 @@ input:focus, button:focus, select:focus, textarea:focus {
   align-items: center;
   gap: 10px;
   width: 100%;
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   letter-spacing: 1px;
   text-transform: uppercase;
   box-shadow: 0 4px 20px var(--gold-glow);
@@ -440,29 +491,106 @@ input:focus, button:focus, select:focus, textarea:focus {
   overflow: hidden;
 }
 
-.primary-button::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: -100%;
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.15), transparent);
-  transition: left 0.5s ease;
-}
-
-.primary-button:hover {
-  box-shadow: 0 6px 30px var(--gold-glow-strong);
-  transform: translateY(-1px);
-}
-
-.primary-button:hover::before {
-  left: 100%;
-}
-
 .primary-button:active {
-  transform: translateY(0) scale(0.99);
+  transform: scale(0.985);
   box-shadow: 0 2px 12px var(--gold-glow);
+}
+
+.primary-button:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+/* Small secondary text button (Reset All, Save Defaults, …) */
+.ghost-button {
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  padding: 8px 12px;
+  min-height: 44px;
+  transition: all 0.2s;
+}
+
+.ghost-button:active {
+  color: var(--text-primary);
+  background: var(--bg-surface-hover);
+}
+
+.ghost-button.gold {
+  background: rgba(238, 194, 105, 0.05);
+  border-color: var(--border-subtle);
+  color: var(--gold-300);
+}
+
+.ghost-button.saved {
+  background: rgba(52, 211, 153, 0.1);
+  border-color: rgba(52, 211, 153, 0.3);
+  color: var(--accent-green);
+}
+
+/* Icon-only button in the header (settings) */
+.icon-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tap-target);
+  height: var(--tap-target);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: all 0.2s;
+  /* Optically align with the panel edge despite the enlarged tap area. */
+  margin-right: -12px;
+}
+
+.icon-button:active {
+  color: var(--gold-300);
+  background: var(--bg-surface-hover);
+}
+
+/* Recent-search pills */
+.chip-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.chip {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+  font-size: 0.7rem;
+  padding: 8px 10px;
+  min-height: 36px;
+  cursor: pointer;
+  transition: all 0.2s;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip:active {
+  color: var(--text-primary);
+  border-color: var(--border-default);
+  background: var(--bg-surface-hover);
+}
+
+/* ─── Sticky CTA dock ─── */
+.cta-dock {
+  position: sticky;
+  bottom: calc(-1px + var(--safe-bottom) * 0);
+  z-index: 5;
+  padding-bottom: var(--safe-bottom);
 }
 
 /* ─── Generated URL Section ─── */
@@ -483,7 +611,7 @@ input:focus, button:focus, select:focus, textarea:focus {
 
 .copy-btn {
   position: absolute;
-  right: 10px;
+  right: 6px;
   top: 50%;
   transform: translateY(-50%);
   background: none;
@@ -491,12 +619,14 @@ input:focus, button:focus, select:focus, textarea:focus {
   cursor: pointer;
   color: var(--text-tertiary);
   transition: color 0.2s;
-  padding: 4px;
+  width: 40px;
+  height: 40px;
   display: flex;
   align-items: center;
+  justify-content: center;
 }
 
-.copy-btn:hover {
+.copy-btn:active {
   color: var(--gold-300);
 }
 
@@ -508,10 +638,280 @@ input:focus, button:focus, select:focus, textarea:focus {
 .filter-divider {
   height: 1px;
   background: var(--border-subtle);
-  margin: 4px 0;
+  margin: 8px 0;
+}
+
+/* ─── Inline status note ─── */
+.status-note {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 12px;
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--accent-green);
+}
+
+/* ─── Settings bottom sheet ─── */
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  animation: fadeIn 0.2s var(--ease-out);
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slideUp {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+.sheet {
+  width: 100%;
+  max-width: 480px;
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-bottom: none;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  padding-bottom: var(--safe-bottom);
+  animation: slideUp 0.28s var(--ease-out);
+}
+
+.sheet-grabber {
+  width: 36px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+  margin: 10px auto 0;
+  flex-shrink: 0;
+}
+
+.sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.sheet-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: var(--gold-300);
+}
+
+.sheet-body {
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  overscroll-behavior: contain;
+}
+
+.sheet-section-title {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+
+.sheet-hint {
+  font-size: 0.72rem;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+  margin-bottom: 12px;
+}
+
+.sheet-hint.muted {
+  margin-bottom: 0;
+  margin-top: 8px;
+}
+
+.sheet-hint.warn {
+  color: var(--accent-red);
+  margin-top: 10px;
+  margin-bottom: 0;
+}
+
+.browser-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.browser-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--tap-target);
+  padding: 10px 12px;
+  text-align: left;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.2s var(--ease-out);
+}
+
+.browser-option:active {
+  background: var(--bg-surface-hover);
+}
+
+.browser-option.selected {
+  border-color: rgba(238, 194, 105, 0.35);
+  background: rgba(238, 194, 105, 0.06);
+  color: var(--text-primary);
+}
+
+.browser-icon {
+  flex-shrink: 0;
+  font-size: 0.9rem;
+  color: var(--text-tertiary);
+}
+
+.browser-option.selected .browser-icon {
+  color: var(--gold-300);
+}
+
+.browser-label {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  font-size: 0.85rem;
+  line-height: 1.3;
+}
+
+.browser-sub {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-check {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  color: var(--gold-300);
+}
+
+/* ─── Toast ─── */
+.toast {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(24px + var(--safe-bottom));
+  z-index: 60;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 12px 16px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--text-primary);
+  animation: fadeSlideUp 0.25s var(--ease-out);
+}
+
+.toast.error {
+  border-color: rgba(248, 113, 113, 0.35);
+  color: var(--accent-red);
 }
 
 /* ─── Utility ─── */
 .mono {
   font-family: var(--font-mono);
+}
+
+/* ─── Pointer-capable devices only ───
+   Hover styles are gated so a tap on Android doesn't leave an element stuck
+   in its hover state until the next tap elsewhere. */
+@media (hover: hover) and (pointer: fine) {
+  .glass-input:hover {
+    background: var(--bg-input-hover);
+    border-color: var(--border-strong);
+  }
+
+  .select-wrapper:hover .select-arrow-icon {
+    color: var(--text-secondary);
+  }
+
+  .accordion-header:hover {
+    background: var(--bg-surface-hover);
+  }
+
+  .toggle-item:hover {
+    color: var(--text-primary);
+  }
+
+  .toggle-item:hover .toggle-slider:before {
+    transform: scale(1.08);
+  }
+
+  .toggle-item:hover .toggle-switch input:checked + .toggle-slider:before {
+    transform: translateX(20px) scale(1.08);
+  }
+
+  .primary-button::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: -100%;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.15), transparent);
+    transition: left 0.5s ease;
+  }
+
+  .primary-button:hover {
+    box-shadow: 0 6px 30px var(--gold-glow-strong);
+    transform: translateY(-1px);
+  }
+
+  .primary-button:hover::before {
+    left: 100%;
+  }
+
+  .ghost-button:hover {
+    color: var(--text-primary);
+    border-color: var(--border-default);
+  }
+
+  .icon-button:hover {
+    color: var(--gold-300);
+  }
+
+  .chip:hover {
+    color: var(--text-primary);
+    border-color: var(--border-default);
+  }
+
+  .copy-btn:hover {
+    color: var(--gold-300);
+  }
 }
