@@ -25,10 +25,19 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      # The runner ships the Android SDK but does not put sdkmanager on PATH,
+      # and the cmdline-tools directory is versioned, so locate it first.
       - name: Install Android SDK packages
         run: |
-          yes | sdkmanager --licenses > /dev/null
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under $ANDROID_HOME/cmdline-tools"
+            ls -R "$ANDROID_HOME/cmdline-tools" || true
+            exit 1
+          fi
+          echo "Using $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
 
       # --ignore-scripts skips the electron-builder postinstall, which is only
       # relevant to the desktop build and would pull the Electron binary here.
